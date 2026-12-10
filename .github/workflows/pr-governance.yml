@@ -93,7 +93,7 @@ jobs:
                 const l = raw.trim();
                 if (/^(\*[^\s*]|\*\*|h\d\.)/.test(l)) break; // next bold heading (bullets are '* ' with a space)
                 const m = l.match(/^[*\-#]+\s*(?:\\?\[\s?\\?\]|\\?\[x\\?\])?\s*(.+)$/i);
-                if (m && m[1].trim()) items.push(m[1].replace(/\\/g, '').replace(/\{\{(.+?)\}\}/g, '`$1`').trim()); // Jira {{code}} -> `code`
+                if (m && m[1].trim()) items.push(m[1].replace(/\\/g, '').replace(/\{\{(.+?)\}\}/g, '`$1`').trim().replace(/^-(.+)-$/, '$1')); // Jira {{code}} -> `code`; -done item- (strikethrough) -> plain text
               }
             }
             const norm = s => s.toLowerCase().replace(/[`*_\\{}]/g, '').replace(/\s+/g, ' ').trim();
