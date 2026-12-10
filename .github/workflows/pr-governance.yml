@@ -93,10 +93,10 @@ jobs:
                 const l = raw.trim();
                 if (/^(\*[^\s*]|\*\*|h\d\.)/.test(l)) break; // next bold heading (bullets are '* ' with a space)
                 const m = l.match(/^[*\-#]+\s*(?:\\?\[\s?\\?\]|\\?\[x\\?\])?\s*(.+)$/i);
-                if (m && m[1].trim()) items.push(m[1].replace(/\\/g, '').trim());
+                if (m && m[1].trim()) items.push(m[1].replace(/\\/g, '').replace(/\{\{(.+?)\}\}/g, '`$1`').trim()); // Jira {{code}} -> `code`
               }
             }
-            const norm = s => s.toLowerCase().replace(/[`*_\\]/g, '').replace(/\s+/g, ' ').trim();
+            const norm = s => s.toLowerCase().replace(/[`*_\\{}]/g, '').replace(/\s+/g, ' ').trim();
             const body = context.payload.pull_request.body || '';
             const ticked = new Set(
               body.split(/\r?\n/).map(l => l.match(/^\s*[-*]\s*\[[xX]\]\s*(.+)$/)).filter(Boolean).map(m => norm(m[1]))
