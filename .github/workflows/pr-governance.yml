@@ -65,7 +65,7 @@ jobs:
     if: needs.jira-link.outputs.key != ''
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/github-script@v8
+      - uses: actions/github-script@v9
         env:
           KEY: ${{ needs.jira-link.outputs.key }}
           JIRA_BASE_URL: ${{ inputs.jira_base_url }}
@@ -128,7 +128,7 @@ jobs:
     name: Definition of Done ticked
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/github-script@v8
+      - uses: actions/github-script@v9
         with:
           script: |
             const body = context.payload.pull_request.body || '';
