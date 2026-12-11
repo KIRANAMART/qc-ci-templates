@@ -1,0 +1,83 @@
+# Reusable PHP quality gate: Pint, Larastan, Pest (+coverage), optional OpenAPI export.
+# Call it from a repo:  uses: KIRANAMART/qc-ci-templates/.github/workflows/php-quality.yml@v1
+name: php-quality
+
+on:
+  workflow_call:
+    inputs:
+      php-version:
+        type: string
+        default: "8.4"
+      extensions:
+        type: string
+        default: "pdo_pgsql, pgsql, redis, pcntl, intl, mbstring, zip"
+      min-coverage:
+        description: "Fail if line coverage is below this percent (0 = report only)"
+        type: number
+        default: 0
+      openapi-apis:
+        description: "Space-separated Scramble API names to export, e.g. 'admin-v1 customer-v1'. Empty = skip."
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  php:
+    name: PHP quality (Pint, Larastan, Pest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgis/postgis:17-3.5
+        env:
+          POSTGRES_DB: qc_test
+          POSTGRES_USER: qc
+          POSTGRES_PASSWORD: qc
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U qc" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: qc_test
+      DB_USERNAME: qc
+      DB_PASSWORD: qc
+    steps:
+      - uses: actions/checkout@v5
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ inputs.php-version }}
+          extensions: ${{ inputs.extensions }}
+          coverage: pcov
+          tools: composer:v2
+      - id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: composer-${{ runner.os }}-${{ hashFiles('**/composer.lock') }}
+          restore-keys: composer-${{ runner.os }}-
+      - run: composer install --no-interaction --prefer-dist --no-progress
+      - run: cp .env.example .env && php artisan key:generate
+      - name: Pint (code style)
+        run: vendor/bin/pint --test
+      - name: Larastan (static analysis)
+        run: vendor/bin/phpstan analyse --no-progress --memory-limit=1G
+      - name: Tests (Pest, with coverage)
+        run: php artisan test --coverage --min=${{ inputs.min-coverage }}
+      - name: Export OpenAPI
+        if: inputs.openapi-apis != ''
+        run: |
+          mkdir -p build/openapi
+          for api in ${{ inputs.openapi-apis }}; do
+            php artisan scramble:export --api="$api" --path="build/openapi/$api.json"
+          done
+      - name: Upload OpenAPI artifact
+        if: inputs.openapi-apis != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: openapi
+          path: build/openapi/

@@ -126,6 +126,7 @@ jobs:
 
   definition-of-done:
     name: Definition of Done ticked
+    if: ${{ !startsWith(github.head_ref, 'dependabot/') && !startsWith(github.head_ref, 'renovate/') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/github-script@v9
