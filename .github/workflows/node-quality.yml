@@ -1,0 +1,36 @@
+# Reusable Node quality gate: lint, typecheck, test, build (pnpm).
+# Call it from a repo:  uses: KIRANAMART/qc-ci-templates/.github/workflows/node-quality.yml@v1
+# Runs each package.json script only if it exists (lint, typecheck, test, build).
+name: node-quality
+
+on:
+  workflow_call:
+    inputs:
+      node-version:
+        type: string
+        default: "22"
+
+permissions:
+  contents: read
+
+jobs:
+  node:
+    name: Node quality (lint, typecheck, test, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4          # pnpm version comes from "packageManager" in package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Lint
+        run: pnpm run --if-present lint
+      - name: Type check
+        run: pnpm run --if-present typecheck
+      - name: Tests
+        run: pnpm run --if-present test
+      - name: Build
+        run: pnpm run --if-present build
