@@ -12,3 +12,4 @@ Part of the **KiranaMart** quick commerce platform. Work is tracked in Jira proj
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before your first PR, and the [working agreement](https://github.com/KIRANAMART/qc-ci-templates/blob/main/WORKING_AGREEMENT.md).
 
 > This repository is **public**. Never commit secrets, keys, passwords or customer data.
+
