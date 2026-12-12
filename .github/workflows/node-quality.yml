@@ -9,9 +9,16 @@ on:
       node-version:
         type: string
         default: "22"
+      github-packages:
+        description: >-
+          Install @kiranamart/* packages from GitHub Packages with the workflow token.
+          The calling job must grant `permissions: { contents: read, packages: read }`.
+        type: boolean
+        default: false
 
-permissions:
-  contents: read
+# No permissions block on purpose: the job inherits what the caller grants (callers set
+# `contents: read`, plus `packages: read` when github-packages is true). A block here that asks
+# for packages would fail every caller that does not grant it.
 
 jobs:
   node:
@@ -25,7 +32,13 @@ jobs:
         with:
           node-version: ${{ inputs.node-version }}
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+          # Writes an .npmrc that sends NODE_AUTH_TOKEN to GitHub Packages for the @kiranamart scope.
+          registry-url: ${{ inputs.github-packages && 'https://npm.pkg.github.com' || '' }}
+          scope: ${{ inputs.github-packages && '@kiranamart' || '' }}
+      - name: Install
+        run: pnpm install --frozen-lockfile
+        env:
+          NODE_AUTH_TOKEN: ${{ inputs.github-packages && github.token || '' }}
       - name: Lint
         run: pnpm run --if-present lint
       - name: Type check

@@ -5,7 +5,9 @@ Reusable GitHub Actions workflows shared by every KiranaMart repo, plus the team
 ## What is here
 - `.github/workflows/pr-governance.yml`: called by every repo's `pr-checks.yml`. Checks the Jira key in branch and title, reads the Jira ticket and requires its acceptance criteria to be ticked in the PR description, requires the Definition of Done to be ticked, and runs gitleaks. Needs org secrets `JIRA_EMAIL` and `JIRA_API_TOKEN`.
 - `WORKING_AGREEMENT.md`: sprints, Definition of Ready, Definition of Done, PR rules.
-- Coming: reusable lint/test workflows for PHP and Node (KAN-27), build/scan/sign images (KAN-28).
+- `.github/workflows/php-quality.yml` and `node-quality.yml` (KAN-27): shared quality gates, called as `@v1` (moving tag; `v1.x.y` tags are locked).
+  - `node-quality.yml` input `github-packages: true` (KAN-56) installs `@kiranamart/*` from GitHub Packages with the workflow token. The calling job must grant `permissions: { contents: read, packages: read }`, and each package must give the calling repo Read access (package settings > Manage Actions access). The workflow has no `permissions:` block on purpose, so it inherits the caller's.
+- Coming: build/scan/sign images (KAN-28).
 
 ## Commands
 | Task | Command |
