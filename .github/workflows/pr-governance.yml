@@ -4,6 +4,10 @@
 # Checks:
 #   1. Branch name starts with a Jira key:   KAN-123-short-name
 #   2. PR title starts with the same key:    KAN-123: Short title
+#      With conventional-commits: true (repos with release-please, KAN-21) the title must be
+#      a conventional commit with the key as scope:  feat(KAN-123): short title
+#      Squash merge turns the title into the commit on main; release-please reads it.
+#      release-please's own release PRs (branch release-please--*) skip the Jira checks.
 #   3. Jira ticket exists, and every item of its "Acceptance criteria"
 #      is present and ticked (- [x]) in the PR description
 #   4. PR template checklist (Definition of Done) is fully ticked
@@ -21,6 +25,10 @@ on:
       jira_project_key:
         type: string
         default: "KAN"
+      conventional-commits:
+        description: "Require PR titles like feat(KAN-123): short title (repos released by release-please)"
+        type: boolean
+        default: false
     secrets:
       JIRA_EMAIL:
         required: true
@@ -44,15 +52,23 @@ jobs:
           BRANCH: ${{ github.head_ref }}
           TITLE: ${{ github.event.pull_request.title }}
           PKEY: ${{ inputs.jira_project_key }}
+          CONVENTIONAL: ${{ inputs.conventional-commits }}
         run: |
           set -euo pipefail
-          case "$BRANCH" in dependabot/*|renovate/*) echo "Bot branch, skipped"; echo "key=" >> "$GITHUB_OUTPUT"; exit 0;; esac
+          case "$BRANCH" in dependabot/*|renovate/*|release-please--*) echo "Bot branch, skipped"; echo "key=" >> "$GITHUB_OUTPUT"; exit 0;; esac
           if ! [[ "$BRANCH" =~ ^(${PKEY}-[0-9]+)-[a-z0-9][a-z0-9-]*$ ]]; then
             echo "::error::Branch '$BRANCH' must look like ${PKEY}-123-short-name (lowercase, hyphens). Create it from the Jira ticket."
             exit 1
           fi
           KEY="${BASH_REMATCH[1]}"
-          if ! [[ "$TITLE" =~ ^${KEY}:\ .+ ]]; then
+          TYPES='feat|fix|perf|refactor|docs|test|build|ci|chore|revert|style'
+          if [ "$CONVENTIONAL" = "true" ]; then
+            RE="^(${TYPES})\\(${KEY}\\)!?: .+"
+            if ! [[ "$TITLE" =~ $RE ]]; then
+              echo "::error::PR title must be a conventional commit with the branch key as scope: 'type(${KEY}): short title', type one of ${TYPES//|/, } (add ! for a breaking change). Example: 'feat(${KEY}): add login page'. Got: '$TITLE'"
+              exit 1
+            fi
+          elif ! [[ "$TITLE" =~ ^${KEY}:\ .+ ]]; then
             echo "::error::PR title must start with '${KEY}: ' (same key as the branch). Got: '$TITLE'"
             exit 1
           fi
@@ -126,7 +142,7 @@ jobs:
 
   definition-of-done:
     name: Definition of Done ticked
-    if: ${{ !startsWith(github.head_ref, 'dependabot/') && !startsWith(github.head_ref, 'renovate/') }}
+    if: ${{ !startsWith(github.head_ref, 'dependabot/') && !startsWith(github.head_ref, 'renovate/') && !startsWith(github.head_ref, 'release-please--') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/github-script@v9

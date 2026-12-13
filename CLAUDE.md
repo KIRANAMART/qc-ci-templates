@@ -7,6 +7,8 @@ Reusable GitHub Actions workflows shared by every KiranaMart repo, plus the team
 - `WORKING_AGREEMENT.md`: sprints, Definition of Ready, Definition of Done, PR rules.
 - `.github/workflows/php-quality.yml` and `node-quality.yml` (KAN-27): shared quality gates, called as `@v1` (moving tag; `v1.x.y` tags are locked).
   - `node-quality.yml` input `github-packages: true` (KAN-56) installs `@kiranamart/*` from GitHub Packages with the workflow token. The calling job must grant `permissions: { contents: read, packages: read }`, and each package must give the calling repo Read access (package settings > Manage Actions access). The workflow has no `permissions:` block on purpose, so it inherits the caller's.
+- `.github/workflows/release-please.yml` (KAN-21): versions, `CHANGELOG.md`, tags `vX.Y.Z` and GitHub Releases from conventional commits. App repos call it from `release.yml` on push to main with their `release-please-config.json` + `.release-please-manifest.json`. Optional org secret `RELEASE_PLEASE_TOKEN` (fine-grained PAT, Contents + Pull requests write) so the release PR gets its PR checks. Governance input `conventional-commits: true` requires PR titles `type(KAN-123): ...` and skips Jira checks on `release-please--*` branches.
+- This repo's own `v1.x.y` tags and the moving `v1` tag stay manual.
 - Coming: build/scan/sign images (KAN-28).
 
 ## Commands
