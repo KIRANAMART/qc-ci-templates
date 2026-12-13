@@ -6,7 +6,7 @@ Part of the **KiranaMart** quick commerce platform. Work is tracked in Jira proj
 
 ## How we work
 - Branch from a Jira ticket: `KAN-123-short-name`
-- PR title: `KAN-123: Short title`
+- PR title: `feat(KAN-123): Short title` in repos with automatic releases (KAN-21), else `KAN-123: Short title`
 - Every PR must pass the automatic checks: Jira link, Jira acceptance criteria ticked, Definition of Done ticked, secret scan.
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before your first PR, and the [working agreement](https://github.com/KIRANAMART/qc-ci-templates/blob/main/WORKING_AGREEMENT.md).
