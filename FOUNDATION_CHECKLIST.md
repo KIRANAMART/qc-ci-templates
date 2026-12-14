@@ -37,7 +37,7 @@ How to read the "How" column:
 |---|---|---|
 | Every repo uses qc-ci-templates@v1 for lint and test | Script | `php-quality.yml@v1` / `node-quality.yml@v1` in app repos; governance in all 9 |
 | A committed secret or critical vulnerability fails a PR | Script (wiring) | gitleaks in governance; `security-scan.yml` (KAN-70) in every repo |
-| Images signed and have an SBOM | Cloud | KAN-28 |
+| Images signed and have an SBOM | Manual | `cosign verify` + `cosign verify-attestation --type cyclonedx` on `ghcr.io/kiranamart/<app>@sha256:...` (KAN-28, command in `container-image.yml` header) |
 | No cloud access keys in GitHub; CI uses OIDC only | Cloud | KAN-33 |
 | A merge to main reaches dev within 10 minutes | Cloud | KAN-29, KAN-38 |
 
