@@ -56,23 +56,42 @@ need curl
 need jq
 
 # ---------------------------------------------------------------- GitHub part
+# ghx ARGS... -> `gh api ARGS`, retried on transient errors (rate limits, 5xx, network).
+# Exit 4 = HTTP 404 (really missing), 1 = still failing after 3 tries.
+ghx() {
+  local try
+  for try in 1 2 3; do
+    if gh api "$@" 2>"$TMP/gh-err"; then return 0; fi
+    grep -q 'HTTP 404' "$TMP/gh-err" && return 4
+    sleep $((try * 2))
+  done
+  return 1
+}
+
 gh_file() { # gh_file REPO PATH -> file content on main, empty when missing
-  gh api "repos/$ORG/$1/contents/$2?ref=main" --jq '.content' 2>/dev/null | base64 -d 2>/dev/null
+  ghx "repos/$ORG/$1/contents/$2?ref=main" --jq '.content' | base64 -d 2>/dev/null
 }
 
 check_repo() {
   local r="$1" url="https://github.com/$ORG/$1"
 
-  local missing=()
+  local missing=() unknown=() rc
   for f in README.md CLAUDE.md .github/CODEOWNERS .github/pull_request_template.md .github/workflows/pr-checks.yml; do
-    gh api "repos/$ORG/$r/contents/$f?ref=main" --silent 2>/dev/null || missing+=("$f")
+    ghx "repos/$ORG/$r/contents/$f?ref=main" --silent
+    rc=$?
+    ((rc == 4)) && missing+=("$f")
+    ((rc == 1)) && unknown+=("$f")
   done
-  if ((${#missing[@]} == 0)); then record "$r" "README, CLAUDE.md, CODEOWNERS, PR template, pr-checks" PASS "$url"
-  else record "$r" "README, CLAUDE.md, CODEOWNERS, PR template, pr-checks" FAIL "missing: ${missing[*]}"; fi
+  if ((${#missing[@]} + ${#unknown[@]} == 0)); then
+    record "$r" "README, CLAUDE.md, CODEOWNERS, PR template, pr-checks" PASS "$url"
+  else
+    record "$r" "README, CLAUDE.md, CODEOWNERS, PR template, pr-checks" FAIL \
+      "${missing[*]:+missing: ${missing[*]} }${unknown[*]:+GitHub API error for: ${unknown[*]}}"
+  fi
 
   # Effective rules on main: PR required, no force push, no deletion (repo rulesets, KAN-17).
   local rules
-  rules="$(gh api "repos/$ORG/$r/rules/branches/main" --jq '[.[].type] | join(",")' 2>/dev/null)"
+  rules="$(ghx "repos/$ORG/$r/rules/branches/main" --jq '[.[].type] | join(",")')"
   if [[ ",$rules," == *",pull_request,"* && ",$rules," == *",non_fast_forward,"* && ",$rules," == *",deletion,"* ]]; then
     record "$r" "main: PR required, force push and delete blocked" PASS "$rules"
   else
@@ -80,7 +99,7 @@ check_repo() {
   fi
 
   local sa
-  sa="$(gh api "repos/$ORG/$r" --jq '[.security_and_analysis.secret_scanning.status, .security_and_analysis.secret_scanning_push_protection.status] | join(",")' 2>/dev/null)"
+  sa="$(ghx "repos/$ORG/$r" --jq '[.security_and_analysis.secret_scanning.status, .security_and_analysis.secret_scanning_push_protection.status] | join(",")')"
   if [[ "$sa" == "enabled,enabled" ]]; then record "$r" "secret scanning + push protection" PASS "$sa"
   else record "$r" "secret scanning + push protection" FAIL "${sa:-unknown}"; fi
 
@@ -106,7 +125,7 @@ check_repo() {
     fi
   fi
   if [[ -n "${RELEASE[$r]:-}" ]]; then
-    if gh api "repos/$ORG/$r/contents/${RELEASE[$r]}?ref=main" --silent 2>/dev/null; then
+    if ghx "repos/$ORG/$r/contents/${RELEASE[$r]}?ref=main" --silent; then
       record "$r" "release config (${RELEASE[$r]})" PASS
     else
       record "$r" "release config (${RELEASE[$r]})" FAIL "missing"
@@ -115,9 +134,10 @@ check_repo() {
 
   # Latest run of every workflow on main must not have failed (Dependabot update jobs are not ours).
   local runs bad
-  runs="$(gh api "repos/$ORG/$r/actions/runs?branch=main&per_page=50" \
-    --jq '[.workflow_runs | map(select(.event != "dynamic")) | group_by(.name)[] | max_by(.created_at) | {name, conclusion, status, url: .html_url}]' 2>/dev/null)"
-  if [[ -z "$runs" || "$runs" == "[]" ]]; then
+  if ! runs="$(ghx "repos/$ORG/$r/actions/runs?branch=main&per_page=50" \
+    --jq '[.workflow_runs | map(select(.event != "dynamic")) | group_by(.name)[] | max_by(.created_at) | {name, conclusion, status, url: .html_url}]')"; then
+    record "$r" "latest main workflow runs green" FAIL "GitHub API error: $(head -c 200 "$TMP/gh-err")"
+  elif [[ -z "$runs" || "$runs" == "[]" ]]; then
     record "$r" "latest main workflow runs" SKIP "no runs on main"
   else
     bad="$(jq -r '[.[] | select(.conclusion == "failure" or .conclusion == "timed_out") | "\(.name): \(.url)"] | join("; ")' <<<"$runs")"
@@ -131,7 +151,7 @@ check_repo() {
 
 check_packages() {
   local names
-  if ! names="$(gh api "orgs/$ORG/packages?package_type=npm&per_page=100" --jq '[.[].name] | join(",")' 2>/dev/null)"; then
+  if ! names="$(ghx "orgs/$ORG/packages?package_type=npm&per_page=100" --jq '[.[].name] | join(",")')"; then
     record packages "@kiranamart/* packages published" SKIP "cannot list packages: run gh auth refresh -s read:packages"
     return
   fi
