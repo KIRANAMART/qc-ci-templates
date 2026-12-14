@@ -12,3 +12,11 @@ Part of the **KiranaMart** quick commerce platform. Work is tracked in Jira proj
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before your first PR, and the [working agreement](https://github.com/KIRANAMART/qc-ci-templates/blob/main/WORKING_AGREEMENT.md).
 
 > This repository is **public**. Never commit secrets, keys, passwords or customer data.
+
+## Foundation check (KAN-69)
+
+`scripts/verify-foundation.sh` checks all 9 repos on GitHub (rulesets, secret scanning, shared workflows,
+latest main runs, release config, packages) and the locally running apps (backend probes and API groups,
+admin/customer/vendor health, admin login reaching the backend). It writes a Markdown evidence report.
+[FOUNDATION_CHECKLIST.md](FOUNDATION_CHECKLIST.md) maps every line of doc 14 section 6 to the script,
+a manual check or the ticket that closes it. Needs `gh`, `curl` and `jq`.
