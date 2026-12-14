@@ -67,12 +67,16 @@ jobs:
       - name: Larastan (static analysis)
         run: vendor/bin/phpstan analyse --no-progress --memory-limit=1G
       - name: Tests (Pest, with coverage)
-        run: php artisan test --coverage --min=${{ inputs.min-coverage }}
+        env:
+          MIN_COVERAGE: ${{ inputs.min-coverage }}   # inputs via env, never inline in scripts (KAN-70)
+        run: php artisan test --coverage --min="$MIN_COVERAGE"
       - name: Export OpenAPI
         if: inputs.openapi-apis != ''
+        env:
+          OPENAPI_APIS: ${{ inputs.openapi-apis }}
         run: |
           mkdir -p build/openapi
-          for api in ${{ inputs.openapi-apis }}; do
+          for api in $OPENAPI_APIS; do
             php artisan scramble:export --api="$api" --path="build/openapi/$api.json"
           done
       - name: Upload OpenAPI artifact
