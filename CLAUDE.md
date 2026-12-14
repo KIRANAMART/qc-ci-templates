@@ -9,6 +9,7 @@ Reusable GitHub Actions workflows shared by every KiranaMart repo, plus the team
   - `node-quality.yml` input `github-packages: true` (KAN-56) installs `@kiranamart/*` from GitHub Packages with the workflow token. The calling job must grant `permissions: { contents: read, packages: read }`, and each package must give the calling repo Read access (package settings > Manage Actions access). The workflow has no `permissions:` block on purpose, so it inherits the caller's.
 - `.github/workflows/release-please.yml` (KAN-21): versions, `CHANGELOG.md`, tags `vX.Y.Z` and GitHub Releases from conventional commits. App repos call it from `release.yml` on push to main with their `release-please-config.json` + `.release-please-manifest.json`. Optional org secret `RELEASE_PLEASE_TOKEN` (fine-grained PAT, Contents + Pull requests write) so the release PR gets its PR checks. Governance input `conventional-commits: true` requires PR titles `type(KAN-123): ...` and skips Jira checks on `release-please--*` branches.
 - `.github/workflows/security-scan.yml` (KAN-70): "SAST (Semgrep)" (pinned semgrep-rules, fails on ERROR), "Dependency audit" (composer/pnpm audit, fails on high+) and "CodeQL (<lang>)" (input `codeql-languages`). Caller grants `contents: read, actions: read, security-events: write`. Baseline checklist: `SECURITY_BASELINE.md`.
+- `scripts/verify-foundation.sh` + `FOUNDATION_CHECKLIST.md` (KAN-69): end-to-end foundation check over all 9 repos and the running apps; writes a Markdown evidence report. Cloud lines and the rollback drill are KAN-78.
 - This repo's own `v1.x.y` tags and the moving `v1` tag stay manual.
 - Coming: build/scan/sign images (KAN-28).
 
@@ -17,6 +18,8 @@ Reusable GitHub Actions workflows shared by every KiranaMart repo, plus the team
 |---|---|
 | Validate YAML | `python3 -c "import yaml,sys;[yaml.safe_load(open(f)) for f in sys.argv[1:]]" .github/workflows/*.yml` |
 | Lint workflows | `actionlint` |
+| Lint scripts | `shellcheck scripts/*.sh` |
+| Foundation check | `ADMIN_PASSWORD=... scripts/verify-foundation.sh` (`SKIP_GITHUB=1` / `SKIP_RUNTIME=1` for one part) |
 | **Tests** | No unit tests. Test a workflow change by opening a PR in a consumer repo that points at your branch (`uses: ...@your-branch`) and checking the run. |
 
 ## Rules
