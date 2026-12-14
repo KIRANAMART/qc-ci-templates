@@ -1,0 +1,123 @@
+# Reusable security gate (KAN-70): SAST + dependency audit on every PR.
+# Call it from a repo:
+#
+#   security:
+#     uses: KIRANAMART/qc-ci-templates/.github/workflows/security-scan.yml@v1
+#     permissions:
+#       contents: read
+#       actions: read
+#       security-events: write     # CodeQL and Semgrep results go to the Security tab
+#     with:
+#       codeql-languages: '["actions", "javascript-typescript"]'
+#
+# Jobs (required checks once added to the repo ruleset):
+#   "security / SAST (Semgrep)"        PHP, JS/TS, Dockerfile, Terraform, Kubernetes, GitHub Actions.
+#                                      Fails on ERROR (high) findings.
+#   "security / Dependency audit"      composer audit + pnpm audit for every lockfile in the repo.
+#                                      Fails on high or critical advisories.
+#   "security / CodeQL (<language>)"   GitHub code scanning (no PHP support; Semgrep covers PHP).
+#
+# A false positive is silenced on its line with `// nosemgrep: <rule-id>` plus a reason in the PR.
+name: security-scan
+
+on:
+  workflow_call:
+    inputs:
+      codeql-languages:
+        description: JSON list of CodeQL languages, e.g. '["actions", "javascript-typescript"]'. '[]' turns CodeQL off.
+        type: string
+        default: '["actions"]'
+      audit-level:
+        description: Lowest advisory severity that fails the dependency audit (pnpm levels).
+        type: string
+        default: high
+
+# No permissions block on purpose: jobs inherit what the caller grants (see the header).
+
+env:
+  SEMGREP_VERSION: "1.189.0"
+  # Community rules from github.com/semgrep/semgrep-rules, pinned so results only change when we bump it.
+  SEMGREP_RULES_SHA: 42b26ef1bb1f6335270e25cc27133deb16edd416
+
+jobs:
+  semgrep:
+    name: SAST (Semgrep)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: semgrep/semgrep-rules
+          ref: ${{ env.SEMGREP_RULES_SHA }}
+          path: .semgrep-rules
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Install Semgrep
+        run: pip install --quiet "semgrep==${SEMGREP_VERSION}"
+      - name: Scan
+        run: |
+          R=.semgrep-rules
+          semgrep scan --metrics=off --disable-version-check \
+            --config "$R/php" --config "$R/javascript" --config "$R/typescript" \
+            --config "$R/dockerfile" --config "$R/terraform" \
+            --config "$R/yaml/github-actions" --config "$R/yaml/kubernetes" \
+            --exclude .semgrep-rules \
+            --severity ERROR --error \
+            --sarif-output semgrep.sarif --text
+      - name: Upload to Security tab
+        if: ${{ !cancelled() && hashFiles('semgrep.sarif') != '' }}
+        continue-on-error: true    # needs security-events: write; the scan above already decides pass/fail
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep
+
+  dependencies:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Audit every lockfile
+        env:
+          AUDIT_LEVEL: ${{ inputs.audit-level }}
+        run: |
+          status=0
+          found=0
+          for lock in $(git ls-files 'composer.lock' '**/composer.lock'); do
+            found=1; dir=$(dirname "$lock")
+            echo "::group::composer audit ($dir)"
+            # Abandoned packages are reported, not failed; advisories fail the job.
+            (cd "$dir" && composer audit --locked --abandoned=report) || status=1
+            echo "::endgroup::"
+          done
+          for lock in $(git ls-files 'pnpm-lock.yaml' '**/pnpm-lock.yaml'); do
+            found=1; dir=$(dirname "$lock")
+            echo "::group::pnpm audit ($dir)"
+            (cd "$dir" && npx --yes pnpm@10 audit --audit-level="$AUDIT_LEVEL") || status=1
+            echo "::endgroup::"
+          done
+          [ "$found" = 1 ] || echo "No composer.lock or pnpm-lock.yaml in this repo; nothing to audit."
+          exit $status
+
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    if: ${{ inputs.codeql-languages != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ${{ fromJSON(inputs.codeql-languages) }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.language }}

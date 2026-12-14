@@ -165,8 +165,11 @@ jobs:
         with:
           fetch-depth: 0
       - name: Run gitleaks on PR commits
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           VER=8.21.2
           curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${VER}/gitleaks_${VER}_linux_x64.tar.gz" | tar -xz gitleaks
-          ./gitleaks git --log-opts="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}" --redact --verbose
+          ./gitleaks git --log-opts="$BASE_SHA..$HEAD_SHA" --redact --verbose
