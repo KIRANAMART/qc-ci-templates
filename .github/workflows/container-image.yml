@@ -1,0 +1,255 @@
+# Reusable container image pipeline (KAN-28): build, scan, SBOM, push to GHCR, sign.
+#
+# On a pull request (push: false): build the image, fail on CRITICAL vulnerabilities in the image
+# and in the repo's lockfiles, and keep the SBOM as a workflow artifact. Nothing is pushed.
+# On main / a release tag (push: true): the same gate, then push to ghcr.io/<owner>/<image-name>,
+# sign the image with cosign keyless (GitHub OIDC, no stored keys) and attach the SBOM as a signed
+# CycloneDX attestation.
+#
+# PR caller (pr-checks.yml):
+#   image:
+#     uses: KIRANAMART/qc-ci-templates/.github/workflows/container-image.yml@v1
+#     permissions:
+#       contents: read
+#       packages: read          # only needed with github-packages-npmrc: true
+#     with:
+#       push: false
+#
+# Publish caller (image.yml, on push to main and tags v*):
+#   image:
+#     uses: KIRANAMART/qc-ci-templates/.github/workflows/container-image.yml@v1
+#     permissions:
+#       contents: read
+#       packages: write         # push to GHCR with the workflow token
+#       id-token: write         # cosign keyless signing (OIDC)
+#     with:
+#       push: true
+#
+# Check name: "image / Image (build, scan, sign)".
+#
+# Tags pushed: the full commit SHA (immutable, used by qc-gitops) and, on a tag build, the git tag
+# (e.g. v0.2.0). Never "latest".
+#
+# Verify a pushed image:
+#   cosign verify ghcr.io/kiranamart/<image>@sha256:... \
+#     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+#     --certificate-identity-regexp '(?i)^https://github.com/kiranamart/qc-ci-templates/\.github/workflows/container-image\.yml@'
+#   cosign verify-attestation --type cyclonedx (same flags) ghcr.io/kiranamart/<image>@sha256:...
+#
+# Scanner choice: the Trivy CLI binary is downloaded at a pinned safe version and checked against a
+# pinned SHA-256. aquasecurity/trivy-action and setup-trivy are NOT used (tag hijack, CVE-2026-33634,
+# March 2026; Trivy v0.69.4 and some Docker Hub images were malicious, v0.69.3 is safe).
+# cosign is installed the same way (pinned version + SHA-256).
+name: container-image
+
+on:
+  workflow_call:
+    inputs:
+      push:
+        description: Push to GHCR and sign. false on pull requests.
+        type: boolean
+        default: false
+      image-name:
+        description: Image name under ghcr.io/<owner>/. Default = repository name.
+        type: string
+        default: ""
+      context:
+        description: Docker build context.
+        type: string
+        default: "."
+      file:
+        description: Dockerfile path.
+        type: string
+        default: Dockerfile
+      target:
+        description: Optional Dockerfile target stage.
+        type: string
+        default: ""
+      github-packages-npmrc:
+        description: Pass an npmrc with the workflow token as BuildKit secret "npmrc" (for @kiranamart/* packages).
+        type: boolean
+        default: false
+      severity:
+        description: Severities that fail the scan (Trivy list).
+        type: string
+        default: CRITICAL
+      ignore-unfixed:
+        description: Ignore vulnerabilities that have no fixed version yet (nothing we could upgrade to).
+        type: boolean
+        default: true
+    outputs:
+      image:
+        description: Image reference without tag (ghcr.io/<owner>/<name>).
+        value: ${{ jobs.image.outputs.image }}
+      digest:
+        description: Pushed image digest (sha256:...), empty when push is false.
+        value: ${{ jobs.image.outputs.digest }}
+
+# No permissions block on purpose: the job inherits what the caller grants (see the header).
+
+env:
+  TRIVY_VERSION: "0.69.3"
+  TRIVY_SHA256: 1816b632dfe529869c740c0913e36bd1629cb7688bd5634f4a858c1d57c88b75   # trivy_0.69.3_Linux-64bit.tar.gz
+  COSIGN_VERSION: "3.1.6"
+  COSIGN_SHA256: 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6   # cosign-linux-amd64
+  TRIVY_SKIP_VERSION_CHECK: "true"
+  TRIVY_DISABLE_TELEMETRY: "true"
+  TRIVY_NO_PROGRESS: "true"
+
+jobs:
+  image:
+    name: Image (build, scan, sign)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Image name and tags
+        id: meta
+        env:
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+          NAME: ${{ inputs.image-name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          name="${NAME:-$REPO}"
+          image="ghcr.io/${OWNER,,}/${name,,}"
+          tags="${image}:${GITHUB_SHA}"
+          if [ "$REF_TYPE" = "tag" ]; then tags="${tags},${image}:${REF_NAME}"; fi
+          {
+            echo "image=${image}"
+            echo "local=${name,,}:scan"
+            echo "tags=${tags}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Image: ${image} (tags: ${tags})"
+
+      - name: Install Trivy ${{ env.TRIVY_VERSION }} (pinned, checksum verified)
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o trivy.tgz "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  trivy.tgz" | sha256sum -c -
+          tar -xzf trivy.tgz trivy
+          install -m 0755 trivy /usr/local/bin/trivy
+          trivy --version
+
+      - name: Dependency scan (lockfiles)
+        env:
+          TRIVY_SEVERITY: ${{ inputs.severity }}
+          TRIVY_IGNORE_UNFIXED: ${{ inputs.ignore-unfixed }}
+          SCAN_DIR: ${{ inputs.context }}
+        run: trivy fs --scanners vuln --exit-code 1 --format table "$SCAN_DIR"
+
+      - uses: docker/setup-buildx-action@v3
+
+      # The workflow token goes into the build only as a BuildKit secret (never a layer).
+      - name: Write npmrc for the build secret
+        if: inputs.github-packages-npmrc
+        run: |
+          umask 077
+          printf '@kiranamart:registry=https://npm.pkg.github.com\n//npm.pkg.github.com/:_authToken=%s\n' "$NODE_AUTH_TOKEN" > "$RUNNER_TEMP/npmrc"
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.file }}
+          target: ${{ inputs.target }}
+          load: true
+          push: false
+          tags: ${{ steps.meta.outputs.local }}
+          secret-files: ${{ inputs.github-packages-npmrc && format('npmrc={0}/npmrc', runner.temp) || '' }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Image scan (OS packages + app dependencies in the image)
+        env:
+          TRIVY_SEVERITY: ${{ inputs.severity }}
+          TRIVY_IGNORE_UNFIXED: ${{ inputs.ignore-unfixed }}
+          LOCAL_IMAGE: ${{ steps.meta.outputs.local }}
+        run: trivy image --scanners vuln --exit-code 1 --format table "$LOCAL_IMAGE"
+
+      - name: SBOM (CycloneDX)
+        env:
+          LOCAL_IMAGE: ${{ steps.meta.outputs.local }}
+        run: trivy image --format cyclonedx --output "$RUNNER_TEMP/sbom.cdx.json" "$LOCAL_IMAGE"
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-${{ github.event.repository.name }}-${{ github.sha }}
+          path: ${{ runner.temp }}/sbom.cdx.json
+          retention-days: 30
+
+      # ---- Publish (main / tags only) ----
+      - name: Log in to GHCR (workflow token, no stored keys)
+        if: inputs.push
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Push image (same build, served from cache)
+        id: push
+        if: inputs.push
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.file }}
+          target: ${{ inputs.target }}
+          push: true
+          provenance: false
+          tags: ${{ steps.meta.outputs.tags }}
+          secret-files: ${{ inputs.github-packages-npmrc && format('npmrc={0}/npmrc', runner.temp) || '' }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+
+      - name: Remove npmrc
+        if: always() && inputs.github-packages-npmrc
+        run: rm -f "$RUNNER_TEMP/npmrc"
+
+      - name: Install cosign ${{ env.COSIGN_VERSION }} (pinned, checksum verified)
+        if: inputs.push
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o cosign "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64"
+          echo "${COSIGN_SHA256}  cosign" | sha256sum -c -
+          install -m 0755 cosign /usr/local/bin/cosign
+          cosign version
+
+      - name: Sign image and attach SBOM attestation (keyless)
+        if: inputs.push
+        env:
+          REF: ${{ steps.meta.outputs.image }}@${{ steps.push.outputs.digest }}
+        run: |
+          cosign sign --yes "$REF"
+          cosign attest --yes --type cyclonedx --predicate "$RUNNER_TEMP/sbom.cdx.json" "$REF"
+
+      - name: Verify signature and SBOM attestation
+        if: inputs.push
+        env:
+          REF: ${{ steps.meta.outputs.image }}@${{ steps.push.outputs.digest }}
+          ID: (?i)^https://github.com/kiranamart/qc-ci-templates/\.github/workflows/container-image\.yml@
+          ISSUER: https://token.actions.githubusercontent.com
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          cosign verify "$REF" --certificate-identity-regexp "$ID" --certificate-oidc-issuer "$ISSUER" > /dev/null
+          cosign verify-attestation "$REF" --type cyclonedx --certificate-identity-regexp "$ID" --certificate-oidc-issuer "$ISSUER" > /dev/null
+          {
+            echo "### Image published and signed"
+            echo ""
+            echo "\`${REF}\`"
+            echo ""
+            echo "Tags: \`${TAGS}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -26,11 +26,13 @@ Pen test is out of scope (later).
 - qc-backend `OutboxMessage` had open mass assignment (`$guarded = []`); now an explicit `$fillable`.
 - qc-backend session cookie: HTTPS-only by default (`SESSION_SECURE_COOKIE` default true), host-only domain by default.
 
+## Added after KAN-70
+- Container images (KAN-28): `container-image.yml` fails a PR on CRITICAL (fixable) vulnerabilities in the image and lockfiles (Trivy 0.69.3 CLI, pinned + checksum); after merge the image goes to GHCR with the workflow token, signed with cosign keyless (OIDC) and a signed CycloneDX SBOM attestation. Web runtime images drop npm/npx/corepack.
+
 ## Not in place yet (gap tickets)
 | Item | Why not now | Ticket |
 |---|---|---|
 | No long-lived AWS keys, OIDC only | No AWS accounts yet | KAN-31, KAN-33 |
-| Images scanned and signed | Image pipeline not built | KAN-28 |
 | MFA on AWS | No AWS accounts yet | KAN-31 |
 | 1 required approval + code-owner review | Only one developer; GitHub blocks self-approval | KAN-76 |
 | Mobile repo security scan + Dependabot npm | App code skipped for now | KAN-77 (with KAN-63) |

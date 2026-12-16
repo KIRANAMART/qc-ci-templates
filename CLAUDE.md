@@ -11,7 +11,7 @@ Reusable GitHub Actions workflows shared by every KiranaMart repo, plus the team
 - `.github/workflows/security-scan.yml` (KAN-70): "SAST (Semgrep)" (pinned semgrep-rules, fails on ERROR), "Dependency audit" (composer/pnpm audit, fails on high+) and "CodeQL (<lang>)" (input `codeql-languages`). Caller grants `contents: read, actions: read, security-events: write`. Baseline checklist: `SECURITY_BASELINE.md`.
 - `scripts/verify-foundation.sh` + `FOUNDATION_CHECKLIST.md` (KAN-69): end-to-end foundation check over all 9 repos and the running apps; writes a Markdown evidence report. Cloud lines and the rollback drill are KAN-78.
 - This repo's own `v1.x.y` tags and the moving `v1` tag stay manual.
-- Coming: build/scan/sign images (KAN-28).
+- `.github/workflows/container-image.yml` (KAN-28): "Image (build, scan, sign)". Builds the Docker image, Trivy 0.69.3 CLI (pinned + SHA-256, never trivy-action/setup-trivy: CVE-2026-33634) fails on CRITICAL (fixable) vulns in lockfiles and image, CycloneDX SBOM artifact; with `push: true` pushes to `ghcr.io/kiranamart/<repo>` (tags: commit SHA, git tag) with the workflow token, cosign 3.1.6 keyless sign + SBOM attestation + verify. PR caller: `contents: read` (+ `packages: read` with `github-packages-npmrc: true`); publish caller (`image.yml` on main/tags): `packages: write, id-token: write`.
 
 ## Commands
 | Task | Command |
