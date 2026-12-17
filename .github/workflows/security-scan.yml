@@ -51,7 +51,7 @@ jobs:
           repository: semgrep/semgrep-rules
           ref: ${{ env.SEMGREP_RULES_SHA }}
           path: .semgrep-rules
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install Semgrep
