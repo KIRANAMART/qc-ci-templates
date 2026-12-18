@@ -33,6 +33,10 @@
 # Tags pushed: the full commit SHA (immutable, used by qc-gitops) and, on a tag build, the git tag
 # (e.g. v0.2.0). Never "latest".
 #
+# PR preview caller (KAN-30, preview.yml in a web repo): input ref = the PR head commit SHA. The image
+# is built from that commit and tagged with it, so the Argo CD pull request generator in qc-gitops
+# (head_sha) finds it. Grant packages: write + id-token: write; platforms linux/arm64 is enough.
+#
 # Verify a pushed image:
 #   cosign verify ghcr.io/kiranamart/<image>@sha256:... \
 #     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
@@ -87,6 +91,12 @@ on:
           the scans use the runner's amd64 image.
         type: string
         default: linux/amd64,linux/arm64
+      ref:
+        description: >-
+          Commit SHA to build and tag (KAN-30 PR previews: the PR head SHA). Empty = the commit of
+          the event (github.sha).
+        type: string
+        default: ""
     outputs:
       image:
         description: Image reference without tag (ghcr.io/<owner>/<name>).
@@ -116,6 +126,8 @@ jobs:
       digest: ${{ steps.push.outputs.digest }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
 
       - name: Image name and tags
         id: meta
@@ -125,13 +137,17 @@ jobs:
           NAME: ${{ inputs.image-name }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
+          INPUT_REF: ${{ inputs.ref }}
         run: |
           name="${NAME:-$REPO}"
           image="ghcr.io/${OWNER,,}/${name,,}"
-          tags="${image}:${GITHUB_SHA}"
+          sha="${INPUT_REF:-$GITHUB_SHA}"
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then echo "::error::ref must be a full commit SHA"; exit 1; fi
+          tags="${image}:${sha}"
           if [ "$REF_TYPE" = "tag" ]; then tags="${tags},${image}:${REF_NAME}"; fi
           {
             echo "image=${image}"
+            echo "sha=${sha}"
             echo "local=${name,,}:scan"
             echo "tags=${tags}"
           } >> "$GITHUB_OUTPUT"
@@ -176,7 +192,7 @@ jobs:
           secret-files: ${{ inputs.github-packages-npmrc && format('npmrc={0}/npmrc', runner.temp) || '' }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ steps.meta.outputs.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -195,7 +211,7 @@ jobs:
       - name: Upload SBOM
         uses: actions/upload-artifact@v4
         with:
-          name: sbom-${{ github.event.repository.name }}-${{ github.sha }}
+          name: sbom-${{ github.event.repository.name }}-${{ steps.meta.outputs.sha }}
           path: ${{ runner.temp }}/sbom.cdx.json
           retention-days: 30
 
@@ -227,7 +243,7 @@ jobs:
           secret-files: ${{ inputs.github-packages-npmrc && format('npmrc={0}/npmrc', runner.temp) || '' }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ steps.meta.outputs.sha }}
           # Own cache scope for the multi-arch build, so the amd64-only PR builds don't evict the arm64 layers.
           cache-from: |
             type=gha
