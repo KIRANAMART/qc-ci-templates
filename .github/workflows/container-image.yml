@@ -27,6 +27,9 @@
 #
 # Check name: "image / Image (build, scan, sign)".
 #
+# Platforms (KAN-47): the pushed image is a multi-arch index (input platforms, default
+# linux/amd64,linux/arm64) because the dev k3s node is ARM. PR builds and Trivy scans use amd64.
+#
 # Tags pushed: the full commit SHA (immutable, used by qc-gitops) and, on a tag build, the git tag
 # (e.g. v0.2.0). Never "latest".
 #
@@ -77,6 +80,13 @@ on:
         description: Ignore vulnerabilities that have no fixed version yet (nothing we could upgrade to).
         type: boolean
         default: true
+      platforms:
+        description: >-
+          Platforms of the pushed image (multi-arch index). The dev k3s node is ARM (Oracle A1), so
+          arm64 is needed; amd64 stays for laptops/CI. arm64 is built under QEMU. The PR build and
+          the scans use the runner's amd64 image.
+        type: string
+        default: linux/amd64,linux/arm64
     outputs:
       image:
         description: Image reference without tag (ghcr.io/<owner>/<name>).
@@ -100,7 +110,7 @@ jobs:
   image:
     name: Image (build, scan, sign)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45   # first arm64 build under QEMU compiles PHP extensions / runs next build
     outputs:
       image: ${{ steps.meta.outputs.image }}
       digest: ${{ steps.push.outputs.digest }}
@@ -190,6 +200,10 @@ jobs:
           retention-days: 30
 
       # ---- Publish (main / tags only) ----
+      - name: Set up QEMU (arm64 build on the amd64 runner)
+        if: inputs.push && contains(inputs.platforms, 'arm64')
+        uses: docker/setup-qemu-action@v3
+
       - name: Log in to GHCR (workflow token, no stored keys)
         if: inputs.push
         uses: docker/login-action@v3
@@ -198,7 +212,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
-      - name: Push image (same build, served from cache)
+      - name: Push image (all platforms; amd64 served from the cache of the build above)
         id: push
         if: inputs.push
         uses: docker/build-push-action@v6
@@ -206,6 +220,7 @@ jobs:
           context: ${{ inputs.context }}
           file: ${{ inputs.file }}
           target: ${{ inputs.target }}
+          platforms: ${{ inputs.platforms }}
           push: true
           provenance: false
           tags: ${{ steps.meta.outputs.tags }}
@@ -213,7 +228,11 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=gha
+          # Own cache scope for the multi-arch build, so the amd64-only PR builds don't evict the arm64 layers.
+          cache-from: |
+            type=gha
+            type=gha,scope=multi-arch
+          cache-to: type=gha,mode=max,scope=multi-arch
 
       - name: Remove npmrc
         if: always() && inputs.github-packages-npmrc
