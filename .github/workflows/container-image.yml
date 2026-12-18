@@ -153,7 +153,7 @@ jobs:
           SCAN_DIR: ${{ inputs.context }}
         run: trivy fs --scanners vuln --exit-code 1 --format table "$SCAN_DIR"
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
 
       # The workflow token goes into the build only as a BuildKit secret (never a layer).
       - name: Write npmrc for the build secret
