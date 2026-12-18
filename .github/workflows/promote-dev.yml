@@ -1,0 +1,103 @@
+# Auto-promote a new image to dev (KAN-29). Called by each app's image.yml after the image job
+# pushed and signed ghcr.io/kiranamart/<service>:<sha> on main.
+#
+# It sets image.tag in qc-gitops envs/dev/<service>/values.yaml to that SHA and pushes ONE commit to
+# qc-gitops main. Argo CD (KAN-38) then syncs it to dev. The commit message links back to the source
+# commit and the workflow run. Staging and prod stay manual PRs (this workflow only touches envs/dev).
+#
+# Needs org secret GITOPS_DEPLOY_KEY: private half of an SSH deploy key with WRITE access on qc-gitops.
+# The qc-gitops ruleset lists "Deploy keys" as bypass actor, so this key (and only it) may push to main
+# without a PR. Rollback stays `git revert` of that commit in qc-gitops.
+#
+# Usage (app repo .github/workflows/image.yml):
+#   promote-dev:
+#     needs: image
+#     if: github.ref == 'refs/heads/main'
+#     uses: KIRANAMART/qc-ci-templates/.github/workflows/promote-dev.yml@v1
+#     secrets:
+#       GITOPS_DEPLOY_KEY: ${{ secrets.GITOPS_DEPLOY_KEY }}
+name: promote-dev
+
+on:
+  workflow_call:
+    inputs:
+      service:
+        description: Folder under qc-gitops envs/dev/. Default = repository name.
+        type: string
+        default: ""
+      tag:
+        description: Image tag (full commit SHA). Default = the commit that triggered the caller.
+        type: string
+        default: ""
+      gitops-repo:
+        description: GitOps repository (owner/name).
+        type: string
+        default: KIRANAMART/qc-gitops
+    secrets:
+      GITOPS_DEPLOY_KEY:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  promote:
+    name: Promote to dev (qc-gitops)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # One promotion at a time across all repos, so two services never race on qc-gitops main.
+    concurrency:
+      group: qc-gitops-promote-dev
+      cancel-in-progress: false
+    env:
+      SERVICE: ${{ inputs.service || github.event.repository.name }}
+      TAG: ${{ inputs.tag || github.sha }}
+      SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ inputs.tag || github.sha }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Check inputs
+        run: |
+          [[ "$TAG" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::tag must be a full 40-char commit SHA, got '$TAG'"; exit 1; }
+          [[ "$SERVICE" =~ ^[a-z0-9-]+$ ]] || { echo "::error::bad service name '$SERVICE'"; exit 1; }
+
+      - name: Checkout qc-gitops
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.gitops-repo }}
+          ref: main
+          ssh-key: ${{ secrets.GITOPS_DEPLOY_KEY }}
+          persist-credentials: true
+
+      - name: Set dev image tag, commit and push
+        run: |
+          file="envs/dev/${SERVICE}/values.yaml"
+          [ -f "$file" ] || { echo "::error::$file not found in qc-gitops"; exit 1; }
+          git config user.name "kiranamart-deploy-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          short="${TAG:0:7}"
+          for attempt in 1 2 3 4; do
+            git fetch -q origin main && git reset -q --hard origin/main
+            old="$(yq '.image.tag' "$file")"
+            if [ "$old" = "$TAG" ]; then echo "dev already runs $SERVICE $short, nothing to do"; exit 0; fi
+            # Change only the value of image.tag (keeps comments and blank lines), then check it with yq.
+            awk -v t="$TAG" '/^image:/{f=1} f && !d && /^  tag:/{sub(/tag: *[^ #]+/, "tag: " t); d=1} {print}' \
+              "$file" > "$file.new" && mv "$file.new" "$file"
+            [ "$(yq '.image.tag' "$file")" = "$TAG" ] || { echo "::error::could not set image.tag in $file"; exit 1; }
+            git add "$file"
+            git commit -q -F - <<EOF
+          deploy(dev): ${SERVICE} ${short}
+
+          Source: ${SOURCE_URL}
+          Image: ghcr.io/kiranamart/${SERVICE}:${TAG}
+          Previous tag: ${old}
+          Run: ${RUN_URL}
+          EOF
+            if git push -q origin HEAD:main; then
+              echo "### ${SERVICE} ${short} promoted to dev" >> "$GITHUB_STEP_SUMMARY"
+              echo "gitops commit: ${{ github.server_url }}/${{ inputs.gitops-repo }}/commit/$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+              echo "source: ${SOURCE_URL}" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "push rejected (main moved), retry $attempt"; sleep $((attempt * 5))
+          done
+          echo "::error::could not push to qc-gitops main after 4 tries"; exit 1
