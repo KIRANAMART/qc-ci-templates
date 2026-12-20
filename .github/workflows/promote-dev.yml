@@ -54,6 +54,7 @@ jobs:
       TAG: ${{ inputs.tag || github.sha }}
       SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ inputs.tag || github.sha }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      GITOPS_URL: ${{ github.server_url }}/${{ inputs.gitops-repo }}
     steps:
       - name: Check inputs
         run: |
@@ -61,7 +62,7 @@ jobs:
           [[ "$SERVICE" =~ ^[a-z0-9-]+$ ]] || { echo "::error::bad service name '$SERVICE'"; exit 1; }
 
       - name: Checkout qc-gitops
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: ${{ inputs.gitops-repo }}
           ref: main
@@ -94,7 +95,7 @@ jobs:
           EOF
             if git push -q origin HEAD:main; then
               echo "### ${SERVICE} ${short} promoted to dev" >> "$GITHUB_STEP_SUMMARY"
-              echo "gitops commit: ${{ github.server_url }}/${{ inputs.gitops-repo }}/commit/$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+              echo "gitops commit: ${GITOPS_URL}/commit/$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
               echo "source: ${SOURCE_URL}" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
