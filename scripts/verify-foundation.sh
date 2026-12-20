@@ -135,7 +135,7 @@ check_repo() {
   # Latest run of every workflow on main must not have failed (Dependabot update jobs are not ours).
   local runs bad
   if ! runs="$(ghx "repos/$ORG/$r/actions/runs?branch=main&per_page=50" \
-    --jq '[.workflow_runs | map(select(.event != "dynamic")) | group_by(.name)[] | max_by(.created_at) | {name, conclusion, status, url: .html_url}]')"; then
+    --jq '[.workflow_runs | map(select(.event != "dynamic")) | group_by(.workflow_id)[] | max_by(.created_at) | {name, conclusion, status, url: .html_url}]')"; then
     record "$r" "latest main workflow runs green" FAIL "GitHub API error: $(head -c 200 "$TMP/gh-err")"
   elif [[ -z "$runs" || "$runs" == "[]" ]]; then
     record "$r" "latest main workflow runs" SKIP "no runs on main"
