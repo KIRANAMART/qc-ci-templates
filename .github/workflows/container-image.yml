@@ -209,7 +209,7 @@ jobs:
         run: trivy image --format cyclonedx --output "$RUNNER_TEMP/sbom.cdx.json" "$LOCAL_IMAGE"
 
       - name: Upload SBOM
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: sbom-${{ github.event.repository.name }}-${{ steps.meta.outputs.sha }}
           path: ${{ runner.temp }}/sbom.cdx.json
